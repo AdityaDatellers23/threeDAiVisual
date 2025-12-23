@@ -27,6 +27,10 @@ export class Visual implements IVisual {
   private hoveredObject: THREE.Mesh | null = null;
 
   private tooltip!: HTMLDivElement;
+  private addButton!: HTMLButtonElement;
+  private deleteButton!: HTMLButtonElement;
+
+  private fileInput!: HTMLInputElement;
 
   // 🔗 Replace with your Azure Blob / CDN URL
   private modelUrl = "https://cdn.jsdelivr.net/gh/AdityaDatellers23/3d-models@main/city_pack_7.glb";
@@ -36,9 +40,12 @@ export class Visual implements IVisual {
 
     this.initThree();
     this.initTooltip();
+    this.createAddButton();
+    this.createDeleteButton();
     this.addMouseEvents();
-    this.loadModel();
+    // this.loadModel();
     this.animate();
+    this.createFileInput();
   }
 
   // -------------------- THREE INIT --------------------
@@ -120,66 +127,114 @@ export class Visual implements IVisual {
   }
 
   // -------------------- LOAD MODEL --------------------
-  private loadModel(): void {
-    if (this.model) return;
+  // private loadModel(): void {
+  //   if (this.model) return;
 
-    const loader = new GLTFLoader();
+  //   const loader = new GLTFLoader();
 
-    loader.load(
-      this.modelUrl,
-      (gltf) => {
-        this.model = gltf.scene;
+  //   loader.load(
+  //     this.modelUrl,
+  //     (gltf) => {
+  //       this.model = gltf.scene;
 
-        // 🔹 Compute bounding box
-        const box = new THREE.Box3().setFromObject(this.model);
-        const size = new THREE.Vector3();
-        box.getSize(size);
-        const center = new THREE.Vector3();
-        box.getCenter(center);
+  //       // 🔹 Compute bounding box
+  //       const box = new THREE.Box3().setFromObject(this.model);
+  //       const size = new THREE.Vector3();
+  //       box.getSize(size);
+  //       const center = new THREE.Vector3();
+  //       box.getCenter(center);
 
-        // 🔹 Normalize scale (VERY IMPORTANT)
-        const maxDim = Math.max(size.x, size.y, size.z);
-        const scale = 8 / maxDim; // 🔥 change 8 → bigger/smaller
-        this.model.scale.setScalar(scale);
+  //       // 🔹 Normalize scale (VERY IMPORTANT)
+  //       const maxDim = Math.max(size.x, size.y, size.z);
+  //       const scale = 8 / maxDim; // 🔥 change 8 → bigger/smaller
+  //       this.model.scale.setScalar(scale);
 
-        // 🔹 Center model
+  //       // 🔹 Center model
 
-        this.model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+  //       this.model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
 
-        // 🔼 Move model upward (fix bottom alignment)
-        this.model.position.y += 3; // try 3 → 5 → 8 depending on model
+  //       // 🔼 Move model upward (fix bottom alignment)
+  //       this.model.position.y += 3; // try 3 → 5 → 8 depending on model
 
-        // 🔹 Enable shadows & hover
-        this.model.traverse((obj: any) => {
-          if (obj.isMesh) {
-            obj.castShadow = true;
-            obj.receiveShadow = true;
-            const mat = obj.material as THREE.MeshStandardMaterial | any;
-            if (mat?.color) {
-              obj.userData.originalColor = mat.color.clone();
-            }
-            // Save original emissive so hover highlight can be restored
-            if (mat?.emissive) {
-              obj.userData.originalEmissive = mat.emissive.clone();
-              obj.userData.originalEmissiveIntensity = mat.emissiveIntensity ?? 1;
-            } else {
-              obj.userData.originalEmissive = new THREE.Color(0x000000);
-              obj.userData.originalEmissiveIntensity = 0;
-            }
+  //       // 🔹 Enable shadows & hover
+  //       this.model.traverse((obj: any) => {
+  //         if (obj.isMesh) {
+  //           obj.castShadow = true;
+  //           obj.receiveShadow = true;
+  //           const mat = obj.material as THREE.MeshStandardMaterial | any;
+  //           if (mat?.color) {
+  //             obj.userData.originalColor = mat.color.clone();
+  //           }
+  //           // Save original emissive so hover highlight can be restored
+  //           if (mat?.emissive) {
+  //             obj.userData.originalEmissive = mat.emissive.clone();
+  //             obj.userData.originalEmissiveIntensity = mat.emissiveIntensity ?? 1;
+  //           } else {
+  //             obj.userData.originalEmissive = new THREE.Color(0x000000);
+  //             obj.userData.originalEmissiveIntensity = 0;
+  //           }
+  //         }
+  //       });
+
+  //       this.scene.add(this.model);
+  //       this.fitCameraToObject(this.model);
+
+  //       // 🔹 Move camera nicely
+  //       this.camera.position.set(12, 10, 12);
+  //       this.controls.target.set(0, 2, 0);
+  //       this.controls.update();
+  //     },
+  //     undefined,
+  //     (err) => console.error("❌ Model load error", err)
+  //   );
+  // }
+  private loadModelFromFile(file: File): void {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      const arrayBuffer = reader.result as ArrayBuffer;
+
+      const loader = new GLTFLoader();
+      loader.parse(
+        arrayBuffer,
+        "",
+        (gltf) => {
+          // remove old model
+          if (this.model) {
+            this.scene.remove(this.model);
           }
-        });
 
-        this.scene.add(this.model);
-        this.fitCameraToObject(this.model);
+          this.model = gltf.scene;
+          this.scene.add(this.model);
 
-        // 🔹 Move camera nicely
-        this.camera.position.set(12, 10, 12);
-        this.controls.target.set(0, 2, 0);
-        this.controls.update();
-      },
-      undefined,
-      (err) => console.error("❌ Model load error", err)
-    );
+          this.normalizeAndCenterModel(this.model);
+          this.fitCameraToObject(this.model);
+        },
+        (err) => console.error("❌ Local model load error", err)
+      );
+    };
+
+    reader.readAsArrayBuffer(file);
+  }
+  private normalizeAndCenterModel(model: THREE.Object3D): void {
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const scale = 8 / maxDim;
+
+    model.scale.setScalar(scale);
+    model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+
+    model.position.y += 3;
+
+    model.traverse((obj: any) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
   }
 
   // -------------------- TOOLTIP --------------------
@@ -302,6 +357,124 @@ export class Visual implements IVisual {
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   };
+
+  // -------------------- PLUS BUTTON --------------------
+  private createAddButton(): void {
+    this.addButton = document.createElement("button");
+    this.addButton.innerText = "+";
+
+    // Styling
+    Object.assign(this.addButton.style, {
+      position: "absolute",
+      right: "12px",
+      bottom: "12px",
+      width: "40px",
+      height: "40px",
+      borderRadius: "50%",
+      border: "none",
+      background: "#2f80ed",
+      color: "#fff",
+      fontSize: "24px",
+      fontWeight: "bold",
+      cursor: "pointer",
+      boxShadow: "0 4px 10px rgba(0,0,0,0.3)",
+      zIndex: "10",
+    });
+
+    // Hover effect
+    this.addButton.onmouseenter = () => {
+      this.addButton.style.background = "#1c6dd0";
+    };
+    this.addButton.onmouseleave = () => {
+      this.addButton.style.background = "#2f80ed";
+    };
+
+    // Click handler (TEST)
+    this.addButton.onclick = () => {
+      this.fileInput.click();
+    };
+
+    // IMPORTANT: target must be position: relative
+    this.target.style.position = "relative";
+
+    this.target.appendChild(this.addButton);
+  }
+
+  private createDeleteButton(): void {
+    this.deleteButton = document.createElement("button");
+    this.deleteButton.innerText = "🗑";
+
+    Object.assign(this.deleteButton.style, {
+      position: "absolute",
+      right: "60px", // 👈 beside + button
+      bottom: "12px",
+      width: "40px",
+      height: "40px",
+      borderRadius: "50%",
+      border: "none",
+      background: "#eb5757",
+      color: "#fff",
+      fontSize: "18px",
+      cursor: "pointer",
+      boxShadow: "0 4px 10px rgba(0,0,0,0.3)",
+      zIndex: "10",
+    });
+
+    // Hover
+    this.deleteButton.onmouseenter = () => {
+      this.deleteButton.style.background = "#d64545";
+    };
+    this.deleteButton.onmouseleave = () => {
+      this.deleteButton.style.background = "#eb5757";
+    };
+
+    // Click → delete model
+    this.deleteButton.onclick = () => {
+      this.deleteModel();
+    };
+
+    this.target.appendChild(this.deleteButton);
+  }
+
+  private deleteModel(): void {
+    if (!this.model) return;
+
+    this.scene.remove(this.model);
+
+    // dispose meshes & materials (avoid memory leaks)
+    this.model.traverse((obj: any) => {
+      if (obj.isMesh) {
+        obj.geometry?.dispose();
+
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m: any) => m.dispose());
+        } else {
+          obj.material?.dispose();
+        }
+      }
+    });
+
+    this.model = null;
+    this.hoveredObject = null;
+
+    console.log("🗑 Model deleted");
+  }
+
+  private createFileInput(): void {
+    this.fileInput = document.createElement("input");
+    this.fileInput.type = "file";
+    this.fileInput.accept = ".glb,.gltf";
+    this.fileInput.style.display = "none";
+
+    this.fileInput.onchange = (e: any) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+
+      this.loadModelFromFile(file);
+    };
+
+    this.target.appendChild(this.fileInput);
+  }
 
   // -------------------- POWER BI UPDATE --------------------
   public update(options: VisualUpdateOptions): void {

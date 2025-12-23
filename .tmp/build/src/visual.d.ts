@@ -14,16 +14,24 @@ export declare class Visual implements IVisual {
     private mouse;
     private hoveredObject;
     private tooltip;
+    private addButton;
+    private deleteButton;
+    private fileInput;
     private modelUrl;
     constructor(options: VisualConstructorOptions);
     private initThree;
     private fitCameraToObject;
-    private loadModel;
+    private loadModelFromFile;
+    private normalizeAndCenterModel;
     private initTooltip;
     private addMouseEvents;
     private handleClick;
     private handleHover;
     private resetHover;
     private animate;
+    private createAddButton;
+    private createDeleteButton;
+    private deleteModel;
+    private createFileInput;
     update(options: VisualUpdateOptions): void;
 }
