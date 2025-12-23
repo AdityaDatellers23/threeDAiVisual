@@ -1,7 +1,6 @@
 "use strict";
 
 import powerbi from "powerbi-visuals-api";
-import { FormattingSettingsService } from "powerbi-visuals-utils-formattingmodel";
 import "./../style/visual.less";
 
 import VisualConstructorOptions = powerbi.extensibility.visual.VisualConstructorOptions;
@@ -9,27 +8,28 @@ import VisualUpdateOptions = powerbi.extensibility.visual.VisualUpdateOptions;
 import IVisual = powerbi.extensibility.visual.IVisual;
 
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
+import { OrbitControls } from "three-stdlib";
+import { GLTFLoader } from "three-stdlib";
 
 export class Visual implements IVisual {
   private target: HTMLElement;
+
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private renderer!: THREE.WebGLRenderer;
   private controls!: OrbitControls;
 
-  private bars: THREE.Mesh[] = [];
+  private model: THREE.Object3D | null = null;
 
-  // Axes & labels
-  private axesGroup: THREE.Group | null = null;
-  private labelSprites: THREE.Sprite[] = [];
-
-  // 🔥 Hover helpers
+  // 🔥 Interaction
   private raycaster = new THREE.Raycaster();
   private mouse = new THREE.Vector2();
-  private hoveredBar: THREE.Mesh | null = null;
+  private hoveredObject: THREE.Mesh | null = null;
 
   private tooltip!: HTMLDivElement;
+
+  // 🔗 Replace with your Azure Blob / CDN URL
+  private modelUrl = "https://cdn.jsdelivr.net/gh/AdityaDatellers23/3d-models@main/city_pack_7.glb";
 
   constructor(options: VisualConstructorOptions) {
     this.target = options.element;
@@ -37,52 +37,149 @@ export class Visual implements IVisual {
     this.initThree();
     this.initTooltip();
     this.addMouseEvents();
+    this.loadModel();
     this.animate();
   }
 
-  // -------------------- INIT THREE --------------------
+  // -------------------- THREE INIT --------------------
   private initThree(): void {
     const width = this.target.clientWidth || 300;
     const height = this.target.clientHeight || 300;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xffffff);
+    this.scene.background = new THREE.Color(0xf4f6f8);
 
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
-    this.camera.position.set(14, 10, 18);
-    this.camera.lookAt(0, 4, 0);
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 1000);
+    this.camera.position.set(20, 12, 20);
+    this.camera.lookAt(0, 2, 0);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+    });
+
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.shadowMap.enabled = true;
+
     this.target.appendChild(this.renderer.domElement);
 
     // Controls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.target.set(0, 5, 0);
-    this.controls.minDistance = 6;
-    this.controls.maxDistance = 40;
+    this.controls.minDistance = 0.5;
+    this.controls.maxDistance = 100000;
+    this.controls.target.set(0, 4, 0);
     this.controls.update();
 
     // Lights
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    dirLight.position.set(10, 30, 15);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    dirLight.position.set(20, 30, 10);
     dirLight.castShadow = true;
-    this.scene.add(dirLight);
 
-    this.scene.add(new THREE.AmbientLight(0x666666, 0.7));
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.6);
+    fillLight.position.set(-20, 15, -10);
 
-    // Grid
-    this.scene.add(new THREE.GridHelper(20, 20));
+    const ambLight = new THREE.AmbientLight(0xffffff, 0.5);
 
-    // Base
-    const base = new THREE.Mesh(new THREE.PlaneGeometry(20, 10), new THREE.MeshStandardMaterial({ color: 0xffffff }));
-    base.rotation.x = -Math.PI / 2;
-    base.receiveShadow = true;
-    this.scene.add(base);
+    this.scene.add(dirLight, fillLight, ambLight);
+
+    // Ground (optional but recommended)
+    // const ground = new THREE.Mesh(
+    //   new THREE.PlaneGeometry(200, 200),
+    //   new THREE.MeshStandardMaterial({
+    //     color: 0xeaeaea,
+    //     roughness: 0.8,
+    //     metalness: 0,
+    //   })
+    // );
+    // ground.rotation.x = -Math.PI / 2;
+    // ground.position.y = -0.01;
+    // ground.receiveShadow = true;
+    // this.scene.add(ground);
+  }
+
+  private fitCameraToObject(object: THREE.Object3D, offset = 1.25) {
+    const box = new THREE.Box3().setFromObject(object);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const fov = this.camera.fov * (Math.PI / 180);
+    let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2));
+    cameraZ *= offset;
+
+    this.camera.position.set(center.x, center.y + maxDim * 0.6, cameraZ);
+    this.camera.near = maxDim / 100;
+    this.camera.far = maxDim * 100;
+    this.camera.updateProjectionMatrix();
+
+    this.controls.target.copy(center);
+    this.controls.update();
+  }
+
+  // -------------------- LOAD MODEL --------------------
+  private loadModel(): void {
+    if (this.model) return;
+
+    const loader = new GLTFLoader();
+
+    loader.load(
+      this.modelUrl,
+      (gltf) => {
+        this.model = gltf.scene;
+
+        // 🔹 Compute bounding box
+        const box = new THREE.Box3().setFromObject(this.model);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+
+        // 🔹 Normalize scale (VERY IMPORTANT)
+        const maxDim = Math.max(size.x, size.y, size.z);
+        const scale = 8 / maxDim; // 🔥 change 8 → bigger/smaller
+        this.model.scale.setScalar(scale);
+
+        // 🔹 Center model
+
+        this.model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+
+        // 🔼 Move model upward (fix bottom alignment)
+        this.model.position.y += 3; // try 3 → 5 → 8 depending on model
+
+        // 🔹 Enable shadows & hover
+        this.model.traverse((obj: any) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            const mat = obj.material as THREE.MeshStandardMaterial | any;
+            if (mat?.color) {
+              obj.userData.originalColor = mat.color.clone();
+            }
+            // Save original emissive so hover highlight can be restored
+            if (mat?.emissive) {
+              obj.userData.originalEmissive = mat.emissive.clone();
+              obj.userData.originalEmissiveIntensity = mat.emissiveIntensity ?? 1;
+            } else {
+              obj.userData.originalEmissive = new THREE.Color(0x000000);
+              obj.userData.originalEmissiveIntensity = 0;
+            }
+          }
+        });
+
+        this.scene.add(this.model);
+        this.fitCameraToObject(this.model);
+
+        // 🔹 Move camera nicely
+        this.camera.position.set(12, 10, 12);
+        this.controls.target.set(0, 2, 0);
+        this.controls.update();
+      },
+      undefined,
+      (err) => console.error("❌ Model load error", err)
+    );
   }
 
   // -------------------- TOOLTIP --------------------
@@ -92,7 +189,7 @@ export class Visual implements IVisual {
     this.tooltip.style.pointerEvents = "none";
     this.tooltip.style.background = "rgba(0,0,0,0.75)";
     this.tooltip.style.color = "#fff";
-    this.tooltip.style.padding = "4px 8px";
+    this.tooltip.style.padding = "6px 10px";
     this.tooltip.style.borderRadius = "4px";
     this.tooltip.style.fontSize = "12px";
     this.tooltip.style.display = "none";
@@ -101,202 +198,102 @@ export class Visual implements IVisual {
 
   // -------------------- MOUSE EVENTS --------------------
   private addMouseEvents(): void {
-    this.renderer.domElement.addEventListener("mousemove", (event) => {
-      const rect = this.renderer.domElement.getBoundingClientRect();
+    const canvas = this.renderer.domElement;
+
+    canvas.addEventListener("mousemove", (event) => {
+      const rect = canvas.getBoundingClientRect();
 
       this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
-      this.checkHover(event.clientX - rect.left, event.clientY - rect.top);
+      this.handleHover(event.clientX - rect.left, event.clientY - rect.top);
     });
+
+    // ✅ CLICK EVENT
+    canvas.addEventListener("click", () => {
+      this.handleClick();
+    });
+  }
+
+  private handleClick(): void {
+    if (!this.model) return;
+
+    this.raycaster.setFromCamera(this.mouse, this.camera);
+    const intersects = this.raycaster.intersectObjects(this.model.children, true);
+
+    if (intersects.length === 0) {
+      console.log("❌ Clicked empty space");
+      return;
+    }
+
+    const clickedMesh = intersects[0].object as THREE.Mesh;
+
+    // 🔹 Find parent building (optional but useful)
+    let building: THREE.Object3D = clickedMesh;
+    while (building.parent && building.parent !== this.model) {
+      building = building.parent;
+    }
+
+    // 🔥 TEST CONSOLE OUTPUT
+    console.log("🏢 Building clicked:");
+    console.log("Mesh name:", clickedMesh.name || "Unnamed Mesh");
+    console.log("Building group:", building.name || "Unnamed Group");
+    console.log("UUID:", clickedMesh.uuid);
   }
 
   // -------------------- HOVER LOGIC --------------------
-  private checkHover(x: number, y: number): void {
+  private handleHover(x: number, y: number): void {
+    if (!this.model) return;
+
     this.raycaster.setFromCamera(this.mouse, this.camera);
-    const intersects = this.raycaster.intersectObjects(this.bars);
+    const intersects = this.raycaster.intersectObjects(this.model.children, true);
 
     if (intersects.length > 0) {
-      const bar = intersects[0].object as THREE.Mesh;
+      const mesh = intersects[0].object as THREE.Mesh;
 
-      if (this.hoveredBar !== bar) {
-        // reset previous
-        if (this.hoveredBar) {
-          (this.hoveredBar.material as THREE.MeshStandardMaterial).emissive.setHex(0x000000);
+      if (this.hoveredObject !== mesh) {
+        this.resetHover();
+
+        this.hoveredObject = mesh;
+        const hMat = mesh.material as THREE.MeshStandardMaterial | any;
+        // apply light gray emissive for visible highlight
+        if (hMat?.emissive) {
+          hMat.emissive.setHex(0xb8b8b8);
+          hMat.emissiveIntensity = 0.9;
+        } else if (hMat?.color) {
+          // fallback: slightly brighten the base color
+          try {
+            hMat.color.offsetHSL(0, 0, 0.25);
+          } catch (e) {
+            // ignore
+          }
         }
 
-        this.hoveredBar = bar;
-        const mat = bar.material as THREE.MeshStandardMaterial;
-        mat.emissive.setHex(0x444444);
-
-        // tooltip
-        this.tooltip.innerText = `Value: ${bar.userData.value}`;
+        this.tooltip.innerText = `Object: ${mesh.name}`;
         this.tooltip.style.display = "block";
       }
 
-      this.tooltip.style.left = x + 10 + "px";
-      this.tooltip.style.top = y + 10 + "px";
+      this.tooltip.style.left = x + 12 + "px";
+      this.tooltip.style.top = y + 12 + "px";
     } else {
-      if (this.hoveredBar) {
-        (this.hoveredBar.material as THREE.MeshStandardMaterial).emissive.setHex(0x000000);
-        this.hoveredBar = null;
+      this.resetHover();
+    }
+  }
+
+  private resetHover(): void {
+    if (this.hoveredObject) {
+      const mat = this.hoveredObject.material as THREE.MeshStandardMaterial | any;
+      if (mat?.emissive && this.hoveredObject.userData.originalEmissive) {
+        mat.emissive.copy(this.hoveredObject.userData.originalEmissive);
+        mat.emissiveIntensity = this.hoveredObject.userData.originalEmissiveIntensity ?? 1;
+      } else if (mat?.color && this.hoveredObject.userData.originalColor) {
+        mat.color.copy(this.hoveredObject.userData.originalColor);
+      } else if (mat?.emissive) {
+        mat.emissive.setHex(0x000000);
       }
-      this.tooltip.style.display = "none";
+      this.hoveredObject = null;
     }
-  }
-
-  // -------------------- CREATE BARS --------------------
-  private createBars(data: number[], categories?: string[]): void {
-    // remove old bars
-    this.bars.forEach((bar) => this.scene.remove(bar));
-    this.bars = [];
-
-    // remove previous axes/labels
-    if (this.axesGroup) {
-      this.scene.remove(this.axesGroup);
-      this.axesGroup = null;
-    }
-    this.labelSprites.forEach((s) => this.scene.remove(s));
-    this.labelSprites = [];
-
-    if (!data.length) return;
-
-    const maxValue = Math.max(...data);
-    const maxBarHeight = 8;
-    const minBarHeight = 0.8;
-    const spacing = 1.9;
-
-    const startX = -(data.length - 1) * spacing * 0.5;
-
-    data.forEach((value, i) => {
-      const height = Math.max((value / maxValue) * maxBarHeight, minBarHeight);
-
-      const geometry = new THREE.BoxGeometry(0.9, height, 0.9);
-      geometry.translate(0, height / 2, 0);
-
-      const material = new THREE.MeshStandardMaterial({
-        color: new THREE.Color().setHSL((value / maxValue) * 0.6, 0.8, 0.45),
-        roughness: 0.45,
-        metalness: 0.15,
-      });
-
-      const bar = new THREE.Mesh(geometry, material);
-      bar.castShadow = true;
-      bar.userData.value = value;
-
-      bar.position.set(startX + i * spacing, 0.01, 0);
-
-      this.scene.add(bar);
-      this.bars.push(bar);
-    });
-
-    // create axes and labels using data extent and categories if provided
-    this.createAxes(maxValue, maxBarHeight, startX, spacing, data.length, categories);
-  }
-
-  // -------------------- TEXT & AXES HELPERS --------------------
-  private makeTextSprite(text: string, color = "#000", fontSize = 80): THREE.Sprite {
-    const canvas = document.createElement("canvas");
-    const size = 256;
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d")!;
-    ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = color;
-    ctx.font = `${fontSize}px Arial`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    // draw a thin white stroke behind the text for high contrast on any background
-    // ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = Math.max(2, Math.floor(fontSize / 12));
-    ctx.strokeText(text, size / 2, size / 2);
-    ctx.fillText(text, size / 2, size / 2);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.needsUpdate = true;
-    const mat = new THREE.SpriteMaterial({ map: texture, transparent: true });
-    // render labels above geometry so they're always legible
-    mat.depthTest = false;
-    mat.depthWrite = false;
-    mat.opacity = 1;
-    const sprite = new THREE.Sprite(mat);
-    // render on top
-    sprite.renderOrder = 999;
-    // scale sprite roughly by text length
-    const scale = Math.max(0.5, (text.length * fontSize) / 120);
-    sprite.scale.set(scale, scale * 0.4, 1);
-    return sprite;
-  }
-
-  private createAxes(maxValue: number, maxBarHeight: number, startX: number, spacing: number, count: number, categories?: string[]) {
-    const group = new THREE.Group();
-
-    const endX = startX + (count - 1) * spacing;
-    const pad = spacing * 0.6;
-
-    // X axis line
-    const xPoints = [new THREE.Vector3(startX - pad, 0, 0), new THREE.Vector3(endX + pad, 0, 0)];
-    const xGeo = new THREE.BufferGeometry().setFromPoints(xPoints);
-    const axisMat = new THREE.LineBasicMaterial({ color: 0x000000 });
-    const xAxis = new THREE.Line(xGeo, axisMat);
-    group.add(xAxis);
-
-    // Y axis line (placed to left of first bar)
-    const yX = startX - spacing * 0.9;
-    const yTop = maxBarHeight + 1.0;
-    const yPoints = [new THREE.Vector3(yX, 0, 0), new THREE.Vector3(yX, yTop, 0)];
-    const yGeo = new THREE.BufferGeometry().setFromPoints(yPoints);
-    const yAxis = new THREE.Line(yGeo, axisMat);
-    group.add(yAxis);
-
-    // Z axis (depth)
-    const zPoints = [new THREE.Vector3(endX + pad, 0, -1.5), new THREE.Vector3(endX + pad, 0, 1.5)];
-    const zGeo = new THREE.BufferGeometry().setFromPoints(zPoints);
-    const zAxis = new THREE.Line(zGeo, axisMat);
-    group.add(zAxis);
-
-    // Y ticks and numeric labels
-    const tickCount = 5;
-    for (let i = 0; i <= tickCount; i++) {
-      const t = i / tickCount;
-      const y = t * maxBarHeight;
-      const tickPoints = [new THREE.Vector3(yX - 0.2, y, 0), new THREE.Vector3(yX + 0.2, y, 0)];
-      const tickGeo = new THREE.BufferGeometry().setFromPoints(tickPoints);
-      const tick = new THREE.Line(tickGeo, axisMat);
-      group.add(tick);
-
-      const label = this.makeTextSprite((t * maxValue).toFixed(0), "#000", 40);
-      // push slightly out in X and Z so labels are clearly readable and not occluded
-      label.position.set(yX - 1.2, y, 0.2);
-      this.labelSprites.push(label);
-      group.add(label);
-    }
-
-    // X category labels below each bar
-    if (categories && categories.length) {
-      for (let i = 0; i < categories.length; i++) {
-        const x = startX + i * spacing;
-        const label = this.makeTextSprite(String(categories[i]), "#000", 28);
-        // place above plane so labels are visible and not below grid
-        label.position.set(x, 0.25, 0.2);
-        this.labelSprites.push(label);
-        group.add(label);
-      }
-    }
-
-    // Axis titles
-    const xTitle = this.makeTextSprite("Category", "#000", 36);
-    xTitle.position.set((startX + endX) / 2, 0.6, 0.2);
-    this.labelSprites.push(xTitle);
-    group.add(xTitle);
-
-    const yTitle = this.makeTextSprite("Value", "#000", 36);
-    yTitle.position.set(yX - 1.2, yTop + 0.6, 0.2);
-    this.labelSprites.push(yTitle);
-    group.add(yTitle);
-
-    this.axesGroup = group;
-    this.scene.add(group);
+    this.tooltip.style.display = "none";
   }
 
   // -------------------- ANIMATE --------------------
@@ -315,19 +312,22 @@ export class Visual implements IVisual {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
-    const dataValues: number[] = [];
-    const categories: string[] = [];
+    // 🔑 KPI → Model mapping (example)
     const categorical = options.dataViews?.[0]?.categorical;
+    const categories = categorical?.categories?.[0]?.values || [];
+    const values = categorical?.values?.[0]?.values || [];
 
-    // measure values
-    categorical?.values?.[0]?.values.forEach((val) => {
-      const num = Number(val);
-      if (!isNaN(num) && num > 0) dataValues.push(num);
+    if (!this.model) return;
+
+    categories.forEach((cat: any, i: number) => {
+      const kpiValue = Number(values[i]);
+
+      this.model?.traverse((obj: any) => {
+        if (obj.name === String(cat) && obj.isMesh) {
+          const mat = obj.material as THREE.MeshStandardMaterial;
+          mat.color.set(kpiValue > 80 ? "#ff4d4f" : kpiValue > 50 ? "#faad14" : "#52c41a");
+        }
+      });
     });
-
-    // category labels (if provided)
-    categorical?.categories?.[0]?.values?.forEach((c) => categories.push(String(c)));
-
-    this.createBars(dataValues, categories);
   }
 }
